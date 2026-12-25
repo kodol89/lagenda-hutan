@@ -860,6 +860,56 @@ const sfx={swing:()=>beep(620,.13,'triangle',.05,.35),shoot:()=>beep(900,.08,'tr
   win:()=>[392,523,659,784,659,1046].forEach((f,k)=>beep(f,.25,'triangle',.06,0,k*.13)),
   rare:r=>[[660],[660,880],[523,784,1046],[523,659,784,1046,1318]][r].forEach((f,k)=>beep(f,.22,'triangle',.06,0,k*.1))};
 
+
+/* ===== PADU SFX ENGINE ===== */
+let PX=null;
+function pxInit(){if(PX||!AC)return PX;try{
+  const out=AC.createGain();out.gain.value=1.15;out.connect(sfxGain||AC.destination);
+  const len=AC.sampleRate*1.6|0,ir=AC.createBuffer(2,len,AC.sampleRate);for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let k=0;k<len;k++)d[k]=(Math.random()*2-1)*Math.pow(1-k/len,3.2)}
+  const cv=AC.createConvolver();cv.buffer=ir;const rv=AC.createGain();rv.gain.value=.32;rv.connect(cv);cv.connect(out);
+  const ws=AC.createWaveShaper(),cu=new Float32Array(1024);for(let k=0;k<1024;k++){const x=k/512-1;cu[k]=Math.tanh(x*3.2)}ws.curve=cu;ws.oversample='2x';const dg=AC.createGain();dg.gain.value=.55;ws.connect(dg);dg.connect(out);dg.connect(rv);
+  PX={out,rv,ws}}catch(e){PX=null}return PX}
+function pxNode(n,wet,dist){const P=pxInit();if(!P)return;n.connect(dist?P.ws:P.out);if(wet)n.connect(P.rv)}
+/* sub-bass thump: pitch dive */
+function pThump(f0,f1,d,v,delay=0,dist=1,wet=1){if(!AC)return;try{const t=AC.currentTime+delay,o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t+d*.8);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+.006);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);pxNode(g,wet,dist);o.start(t);o.stop(t+d+.05)}catch(e){}}
+/* filtered noise with sweep */
+function pNoise(d,v,type,f0,f1,q=1,delay=0,wet=1,dist=0,att=.004){if(!AC||!noiseBuf)return;try{const t=AC.currentTime+delay,src=AC.createBufferSource();src.buffer=noiseBuf;const ofs=Math.random()*1.4;const f=AC.createBiquadFilter();f.type=type;f.Q.value=q;f.frequency.setValueAtTime(f0,t);f.frequency.exponentialRampToValueAtTime(Math.max(30,f1),t+d);const g=AC.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+d);src.connect(f);f.connect(g);pxNode(g,wet,dist);src.start(t,ofs);src.stop(t+d+.05)}catch(e){}}
+/* tonal layer */
+function pTone(f0,f1,d,v,type='sawtooth',delay=0,wet=1,dist=0,lp=0,att=.005){if(!AC)return;try{const t=AC.currentTime+delay,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f0,t);if(f1&&f1!==f0)o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t+d);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+d);let n=o;if(lp){const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=lp;o.connect(f);n=f}n.connect(g);pxNode(g,wet,dist);o.start(t);o.stop(t+d+.05)}catch(e){}}
+function pShimmer(base,d,v,delay=0,n=5){for(let k=0;k<n;k++)pTone(base*Math.pow(1.5,k%3)*(1+k*.004),base*Math.pow(1.5,k%3)*1.5,d,v/n*1.6,'sine',delay+k*.035,1,0,0,.03)}
+function pRumble(d,v,delay=0){pNoise(d,v,'lowpass',380,60,.7,delay,1,1,.02)}
+const PSFX={
+  swing:()=>{pNoise(.16,.22,'bandpass',900,3800,1.4,0,1,0,.03);pNoise(.1,.08,'highpass',5000,9000,.7,0,0)},
+  heavySwing:()=>{pNoise(.24,.3,'bandpass',500,3000,1.6,0,1,0,.05);pThump(140,60,.18,.25,.05)},
+  shoot:()=>{pNoise(.12,.18,'bandpass',2200,5500,2,0,0,0,.005);pTone(1500,500,.08,.05,'triangle');pTone(180,120,.05,.08,'square',0,0,1,900)},
+  magic:()=>{pShimmer(660,.35,.12);pNoise(.3,.12,'bandpass',600,3000,2,0,1,0,.05);pThump(220,90,.2,.18,0,0)},
+  hit:()=>{pThump(160,45,.16,.55);pNoise(.07,.32,'bandpass',1600,500,1.2,0,0,1,.002);pNoise(.04,.15,'highpass',4000,2000,.7,0,0)},
+  crit:()=>{pThump(200,40,.26,.75);pNoise(.12,.4,'bandpass',2400,500,1.4,0,1,1,.002);pTone(2400,1200,.18,.06,'square',0,1,0,5000);pNoise(.35,.12,'highpass',6000,3000,.7,.02,1)},
+  kill:()=>{pThump(110,30,.4,.6,0,1,1);pNoise(.35,.25,'lowpass',2200,120,.8,0,1,1,.003);pTone(520,90,.3,.06,'sawtooth',0,1,1,1800)},
+  hurt:()=>{pThump(120,50,.2,.45);pTone(260,110,.26,.1,'sawtooth',0,0,1,1500);pNoise(.12,.2,'bandpass',900,400,1,0,0,1)},
+  boom:()=>{pThump(90,22,.9,.95,0,1,1);pRumble(1.2,.55);pNoise(.5,.4,'lowpass',5000,200,.6,0,1,1,.002);pTone(70,30,.8,.15,'sawtooth',0,1,1,400)},
+  thunder:()=>{pNoise(.08,.5,'highpass',3000,1500,.7,0,1,1,.001);pThump(80,25,1.2,.8,.05);pRumble(1.8,.5,.05)},
+  chop:()=>{pThump(180,80,.1,.3,0,0,0);pNoise(.06,.2,'bandpass',1200,600,1.5,0,0)},
+  clink:()=>{pTone(2200,2100,.25,.08,'triangle',0,1);pTone(3300,3250,.18,.05,'sine',0,1);pNoise(.03,.15,'highpass',5000,4000,.7,0,0)}
+};
+function powerSfx(c,i){
+  if(c==='warrior'){
+    if(i===0){pThump(120,50,.3,.5);for(let k=0;k<4;k++)pNoise(.16,.28,'bandpass',700+k*200,4200,1.5,k*.07,1,0,.03);pNoise(.5,.1,'highpass',3000,8000,.6,.1,1)}
+    else if(i===1){pNoise(.22,.25,'bandpass',300,2500,1.5,0,1,0,.15);pThump(95,20,1,1,.18,1,1);pRumble(1.3,.6,.18);pNoise(.6,.45,'lowpass',4000,150,.6,.18,1,1,.002);pTone(60,28,.9,.2,'sawtooth',.18,1,1,300)}
+    else if(i===2){pTone(90,180,.6,.16,'sawtooth',0,1,1,1200,.08);pNoise(.7,.25,'bandpass',300,1600,.9,0,1,1,.2);pThump(120,40,.5,.7,.35);pTone(220,440,.5,.06,'square',.1,1,1,2500,.1)}
+    else{pThump(100,30,.5,.7);pNoise(.4,.3,'bandpass',500,3000,1.2,0,1,1)}}
+  else if(c==='mage'){
+    if(i===0){pTone(160,520,.25,.12,'sawtooth',0,1,1,2000,.05);pNoise(.45,.3,'bandpass',400,2200,1.1,0,1,1,.02);pThump(130,40,.4,.6,.08);pNoise(.6,.15,'lowpass',1600,200,.6,.1,1)}
+    else if(i===1){pShimmer(1320,.9,.18);pNoise(.05,.4,'highpass',6000,3000,.7,0,1,1,.001);pThump(150,40,.5,.6,.02);pNoise(1.1,.2,'highpass',5000,9000,.5,.05,1,0,.1)}
+    else if(i===2){pNoise(.06,.5,'highpass',2500,1200,.7,0,1,1,.001);pTone(1800,90,.25,.12,'sawtooth',0,1,1);pThump(90,25,1,.8,.04);pRumble(1.5,.45,.06)}
+    else{pShimmer(440,1,.2);pThump(80,25,.8,.8,.15);pRumble(1.2,.4,.15)}}
+  else{
+    if(i===0){for(let k=0;k<5;k++){pNoise(.1,.2,'bandpass',2600,6000,2,k*.06,0,0,.004);pTone(1400,500,.07,.04,'triangle',k*.06)}pThump(140,60,.2,.35,0)}
+    else if(i===1){pShimmer(990,.6,.14);pNoise(.4,.25,'bandpass',1800,7000,1.6,0,1,0,.05);pThump(160,45,.3,.6,.1)}
+    else if(i===2){pTone(700,1600,.3,.08,'sine',0,1,0,0,.02);pNoise(.25,.2,'bandpass',3000,1200,2,0,1);pThump(130,50,.25,.45,.05)}
+    else{pNoise(.3,.3,'bandpass',1500,6000,1.5,0,1,0,.08);pThump(110,35,.5,.75,.2,1,1);pRumble(.9,.35,.2)}}
+}
+Object.assign(sfx,PSFX);
 /* ================= MUSIC ENGINE ================= */
 const MUSIC={
   menu:{bpm:66,root:50,sc:[0,2,3,5,7,8,10],pr:[0,5,2,6],ld:'bell',dr:0},
@@ -1448,7 +1498,7 @@ function drawVfxScreen(){
 function hitEnemy(s,mult,dx,dy){
   let crit=Math.random()*100<ST.crit;if(hero.critNext>0){crit=true;hero.critNext--}
   const base=Math.round(ST.power*mult*(hero.rage>0?1.5:1)*R(.9,1.1)),tot=crit?base*2:base,d=Math.hypot(dx,dy)||1;
-  s.hp-=tot;if(s.boss)myBossDmg+=tot;s.flash=.15;const kb=(s.boss?100:320)*(hero.kbMul||1);s.kx=dx/d*kb;s.ky=dy/d*kb;shake=Math.max(shake,crit?5:2.5);sfx.hit();
+  s.hp-=tot;if(s.boss)myBossDmg+=tot;s.flash=.15;const kb=(s.boss?100:320)*(hero.kbMul||1);s.kx=dx/d*kb;s.ky=dy/d*kb;shake=Math.max(shake,crit?5:2.5);(s.hp<=0?sfx.kill:crit?sfx.crit:sfx.hit)();
   hitStop=Math.max(hitStop,crit?.085:.045);fxBurst(s.x-dx/d*s.r*.2,s.y-s.r*(s.fly?1.6:.7),crit?'255,200,90':(CLSC[cls]||'255,255,255'),crit?12:8,crit?46:32);combo.n++;combo.t=1.8;s.squash=.18;
   {const ux=dx/d,uy=dy/d,ba=Math.atan2(uy,ux);for(let k=0;k<(crit?7:4);k++){const a=ba+R(-.8,.8),v=R(280,560);sparks.push({x:s.x-ux*s.r*.3,y:s.y-s.r*(s.fly?1.6:.7),vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:.2,max:.2,c:crit?'255,215,110':'255,255,255'})}}
   floats.push({x:s.x+R(-8,8),y:s.y-s.r*(s.fly?2.4:1.5),t:crit?`${tot}!`:`${tot}`,c:crit?'#ffd979':'#fff',life:crit?1.3:.9,big:crit,pop:.2,vx:R(-40,40)});if(crit)fl(s.x,s.y-s.r*(s.fly?2.4:1.5)-20,'KRITIKAL','#ffb347');
@@ -1484,7 +1534,7 @@ function attack(){
     for(const s of enemies){if(s.dead)continue;const dx=s.x-hx,dy=s.y-s.r*.5-hy,d=Math.hypot(dx,dy);
       if(d>64+(fin?24:0)+s.r*.6)continue;if(d>26&&(dx*fx+dy*fy)/d<(fin?-.4:-.15))continue;hitAny=true;hitEnemy(s,fin?1.7:1,dx,dy)}
     hero.kbMul=1;
-    if(fin){fxShock(hx+fx*40,hero.y+fy*30,80,'255,200,120',.4);setTimeout(sfx.swing,60);rings.push({x:hx+fx*40,y:hero.y+fy*30,r:8,max:70,life:.35,col:'255,235,180'});if(hitAny){shake=Math.max(shake,6);fl(hero.x,hero.y-78,'COMBO x3!','#ffcf5a')}}
+    if(fin){fxShock(hx+fx*40,hero.y+fy*30,80,'255,200,120',.4);sfx.heavySwing();rings.push({x:hx+fx*40,y:hero.y+fy*30,r:8,max:70,life:.35,col:'255,235,180'});if(hitAny){shake=Math.max(shake,6);fl(hero.x,hero.y-78,'COMBO x3!','#ffcf5a')}}
     if(!hitAny)gather();return;
   }
   const t=nearestEnemy(C().range);
@@ -1493,7 +1543,7 @@ function attack(){
   hero.aim=a;hero.face=faceFrom(a);hero.atkT=ATK;hero.atkCd=C().cd;atkSeq++;cls==='mage'?sfx.magic():sfx.shoot();shoot(a,1,0);
 }
 function tgtAngle(range){const t=nearestEnemy(range);return t?Math.atan2(t.y-t.r*(t.fly?1.6:.6)-(hero.y-22),t.x-hero.x):Math.atan2(FDIR[hero.face][1],FDIR[hero.face][0])}
-function skillFx(i){const H=hero,c=CLSC[cls]||'255,255,255',S=SKILLS[cls][i];fxCall(`${S.ic} ${tr(S.n).toUpperCase()}!`,cls==='warrior'?'#ffcf5a':cls==='mage'?'#c9b4ff':'#9dffc2');fxFlash(c,.22);fxPunch(.9);
+function skillFx(i){powerSfx(cls,i);const H=hero,c=CLSC[cls]||'255,255,255',S=SKILLS[cls][i];fxCall(`${S.ic} ${tr(S.n).toUpperCase()}!`,cls==='warrior'?'#ffcf5a':cls==='mage'?'#c9b4ff':'#9dffc2');fxFlash(c,.22);fxPunch(.9);
   const x=H.x,y=H.y;
   if(cls==='warrior'){
     if(i===0){fxShock(x,y,130,c,.5);for(let k=0;k<4;k++)setTimeout(()=>fxSlash(hero.x,hero.y-14,k*Math.PI/2,74,1,k%2?'255,240,200':c,true),k*70)}
@@ -1517,7 +1567,7 @@ function useSkill(i){
   if(cls==='warrior'){
     if(i===0){H.spinT=.5;H.atkCd=.5;sfx.swing();setTimeout(sfx.swing,120);rings.push({x:H.x,y:H.y,r:20,max:100,life:.4,col:'255,240,200'});
       for(const s of enemies){if(s.dead)continue;const dx=s.x-H.x,dy=s.y-H.y;if(Math.hypot(dx,dy)<100+s.r*.5)hitEnemy(s,2.2,dx,dy)}}
-    else if(i===1){H.atkT=ATK;shake=11;sfx.boom();rings.push({x:H.x,y:H.y,r:20,max:150,life:.55,col:'230,190,120'},{x:H.x,y:H.y,r:10,max:95,life:.4,col:'255,230,170'});
+    else if(i===1){H.atkT=ATK;shake=11;rings.push({x:H.x,y:H.y,r:20,max:150,life:.55,col:'230,190,120'},{x:H.x,y:H.y,r:10,max:95,life:.4,col:'255,230,170'});
       for(let k=0;k<30;k++){const a=Math.random()*TAU;parts.push({x:H.x+Math.cos(a)*R(20,120),y:H.y+Math.sin(a)*R(10,60),vx:0,vy:R(-200,-80),life:.6,max:.6,col:Math.random()<.5?'#a8875a':'#d9c08a',size:R(2,5),g:500})}
       for(const s of enemies){if(s.dead)continue;const dx=s.x-H.x,dy=s.y-H.y;if(Math.hypot(dx,dy)<150+s.r*.5){hitEnemy(s,1.6,dx,dy);s.stun=s.boss?1:1.8}}}
     else{H.rage=7;const hl=Math.round(ST.maxHp*.2);H.hp=Math.min(ST.maxHp,H.hp+hl);sfx.lvl();fl(H.x,H.y-80,'🔥 SEMANGAT PAHLAWAN!','#ff9a3a',1);fl(H.x,H.y-60,`+${hl} ❤️`,'#7dff9a');
